@@ -807,12 +807,14 @@ class EpubReaderFragment :
                             model.fontFamilyDeclarations.flatMap { family ->
                                 family.faces.map { face -> face.asset }
                             },
-                    // Use experimentalPositioning in decoration templates. It places highlights behind text, instead of on top.
+                    // Highlights are a see-through tint drawn over the text. Placed behind the
+                    // text (experimentalPositioning), a book whose body has its own background
+                    // hides them, and an opaque tint leaves light text on a dark theme unreadable.
                     decorationTemplates =
                         HtmlDecorationTemplates
                             .defaultTemplates(
-                                alpha = 1.0,
-                                experimentalPositioning = true,
+                                alpha = HIGHLIGHT_ALPHA,
+                                experimentalPositioning = false,
                             ).also { templates ->
                                 templates[SpotlightStyle::class] = spotlightDecorationTemplate()
                             },
@@ -980,6 +982,9 @@ class EpubReaderFragment :
 
     companion object {
         private const val NAVIGATOR_FRAGMENT_TAG = "READIUM_EPUB_READER_FRAGMENT"
+
+        /** Opacity of highlight and underline tints; light enough to read the text through. */
+        private const val HIGHLIGHT_ALPHA = 0.4
 
         /**
          * Spotlight: semi-transparent tinted box over the active range, one per text line.
