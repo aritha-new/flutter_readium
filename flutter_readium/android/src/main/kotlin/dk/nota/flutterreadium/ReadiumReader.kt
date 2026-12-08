@@ -34,6 +34,8 @@ import dk.nota.flutterreadium.protection.HarivuDownloadedPublicationLocator
 import dk.nota.flutterreadium.protection.HarivuKeystoreDeviceKey
 import dk.nota.flutterreadium.protection.HarivuProtectedFixture
 import dk.nota.flutterreadium.protection.HarivuProtectedFixtureAssets
+import dk.nota.flutterreadium.protection.HarivuDownloadedPublication
+import dk.nota.flutterreadium.protection.HarivuTrustedSigningKeys
 import dk.nota.flutterreadium.protection.HarivuProtectionErrorCode
 import dk.nota.flutterreadium.protection.HarivuProtectionException
 import io.flutter.plugin.common.BinaryMessenger
@@ -808,11 +810,12 @@ object ReadiumReader :
                         if (!HarivuKeystoreDeviceKey.isSupported()) {
                             throw HarivuProtectionException(HarivuProtectionErrorCode.ProtectedDeviceMismatch)
                         }
-                        HarivuProtectedFixture.open(
-                            located.packageFile,
-                            located.licenseJws,
-                            HarivuDeviceIdentity.read(storeRoot),
-                            HarivuKeystoreDeviceKey,
+                        HarivuDownloadedPublication.open(
+                            publicationFile = located.packageFile,
+                            licenseJws = located.licenseJws,
+                            device = HarivuDeviceIdentity.read(storeRoot),
+                            deviceKey = HarivuKeystoreDeviceKey,
+                            trustedKeys = HarivuTrustedSigningKeys.forHost(context),
                         )
                     }
                 }

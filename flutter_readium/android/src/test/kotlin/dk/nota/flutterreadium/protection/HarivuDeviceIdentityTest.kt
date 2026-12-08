@@ -26,10 +26,8 @@ class HarivuDeviceIdentityTest {
     private fun codeOf(block: () -> Unit): HarivuProtectionErrorCode = assertThrows(HarivuProtectionException::class.java) { block() }.code
 
     @Test
-    fun `no device file means the development device`() {
-        assertEquals(HarivuDeviceIdentity.DEVELOPMENT, HarivuDeviceIdentity.read(root))
-        assertEquals("harivu-dev-device-v1", HarivuDeviceIdentity.DEVELOPMENT.deviceId)
-        assertEquals("harivu-dev-device-key-v1", HarivuDeviceIdentity.DEVELOPMENT.deviceKeyId)
+    fun `no device file fails closed and never falls back to a development device`() {
+        assertEquals(HarivuProtectionErrorCode.OfflineAuthorizationUnavailable, codeOf { HarivuDeviceIdentity.read(root) })
     }
 
     @Test

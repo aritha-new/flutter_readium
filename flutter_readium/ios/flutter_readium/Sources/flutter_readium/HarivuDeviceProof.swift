@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
 
+#if DEBUG
+
 /// Proof of possession of the device key, used when the app registers this device with the backend.
 ///
 /// DEVELOPMENT ONLY: the device key is the recorded Phase 2B development key, whose private half is
@@ -25,3 +27,4 @@ enum HarivuDeviceProof {
     return try key.signature(for: message).rawRepresentation
   }
 }
+#endif

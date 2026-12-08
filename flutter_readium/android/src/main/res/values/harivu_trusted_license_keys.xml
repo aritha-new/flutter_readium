@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        License-signing public keys a release build trusts, as "kid=<base64url uncompressed P-256 point>".
+        Empty here on purpose: the host app overrides this array with the production keys from harivu-backend.
+        With no keys, a release build opens no protected publication.
+    -->
+    <string-array name="harivu_trusted_license_keys" />
+</resources>

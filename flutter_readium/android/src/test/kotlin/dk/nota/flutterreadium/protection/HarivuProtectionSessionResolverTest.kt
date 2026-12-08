@@ -98,7 +98,10 @@ class HarivuProtectionSessionResolverTest {
         keys: kotlinx.serialization.json.JsonObject,
         nowEpochMillis: Long = Instant.parse("2026-11-09T00:00:00Z").toEpochMilli(),
     ) = HarivuProtectionSessionResolver(
-        signingPublicKey = keys["signingPublicKey"]!!.jsonPrimitive.content.base64UrlBytes(),
+        trustedKeys =
+            HarivuTrustedSigningKeys(
+                mapOf("harivu-dev-signing-key-v1" to keys["signingPublicKey"]!!.jsonPrimitive.content.base64UrlBytes()),
+            ),
         devicePrivateKey = keys["devicePrivateKeyHex"]!!.jsonPrimitive.content.hexToBytes(),
         expectedDeviceId = "harivu-dev-device-v1",
         expectedDeviceKeyId = "harivu-dev-device-key-v1",

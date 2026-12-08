@@ -927,8 +927,11 @@ extension FlutterReadiumPlugin {
   private func loadProtectedPublication(opaqueID: String) async throws -> Publication {
     let publicationURL: URL
     let licenseJWS: String
-    var resolver = HarivuProtectionSessionResolver()
+    let resolver: HarivuProtectionSessionResolver
     if opaqueID == "harivu-protected-fixture-v1" {
+      #if DEBUG
+      // The bundled fixture opens with the development device and signing key, which exist in debug builds only.
+      resolver = HarivuProtectionSessionResolver()
       guard let registrar = Self.registrar else {
         throw HarivuProtectionError.offlineAuthorizationUnavailable
       }
@@ -951,6 +954,9 @@ extension FlutterReadiumPlugin {
       }
       try FileManager.default.copyItem(at: bundledEPUB, to: publicationURL)
       licenseJWS = try String(contentsOf: bundledLicense, encoding: .utf8)
+      #else
+      throw HarivuProtectionError.offlineAuthorizationUnavailable
+      #endif
     } else {
       // Downloaded publications live in the app-support store written by the Flutter app.
       let root = try FileManager.default.url(
@@ -965,7 +971,10 @@ extension FlutterReadiumPlugin {
       let device = try HarivuDeviceIdentity.read(root: root)
       // Real books are bound to the Secure Enclave key; there is no software fallback on a device.
       resolver = HarivuProtectionSessionResolver(
-        deviceKey: HarivuSecureDeviceKey(), deviceID: device.deviceID, deviceKeyID: device.deviceKeyID
+        trustedKeys: try HarivuTrustedSigningKeys.forHost(),
+        deviceKey: HarivuSecureDeviceKey(),
+        deviceID: device.deviceID,
+        deviceKeyID: device.deviceKeyID
       )
     }
     let protection = HarivuContentProtection(licenseJWS: licenseJWS, resolver: resolver)

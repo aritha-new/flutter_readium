@@ -39,7 +39,7 @@ internal object HarivuDeviceProof {
                 init(ECGenParameterSpec("secp256r1"))
                 getParameterSpec(ECParameterSpec::class.java)
             }
-        val scalar = BigInteger(1, HarivuProtectedFixture.devicePrivateKeyBytes())
+        val scalar = BigInteger(1, HarivuDevelopment.devicePrivateKeyBytes())
         val key = KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(scalar, params))
         val der =
             Signature.getInstance("SHA256withECDSA").run {

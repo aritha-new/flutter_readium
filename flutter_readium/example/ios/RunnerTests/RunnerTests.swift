@@ -472,6 +472,13 @@ final class GuidedNavigationDetectionTests: XCTestCase {
 }
 
 
+// The recorded v1 vectors HarivuProtectionTests uses, shared with the trusted-key tests.
+struct HarivuProtectionVectors {
+  let manifest = Data(#"{"algorithm":"A256GCM","format":"harivu-protected-epub","maxPlaintextResourceSize":2097152,"packageVersion":1,"publicationId":"harivu-phase2-fixture","publicationVersion":1,"resources":[{"ciphertextSha256":"a80cb620da0e4fdb4bc92fe6502d642244c2a6d9c8c9927ca29166363f51e2fa","mediaType":"application/xhtml+xml","nonce":"AAECAwQFBgcICQoL","path":"EPUB/chapter-1.xhtml","plaintextLength":33,"plaintextSha256":"47dff6bbaad22345246b1bda8749fa5c8d2a16ed5e0063f1c56ec42716dee73e","tag":"7nBsYxQ55IbLxHEXfH8kMw"}]}"#.utf8)
+  let license = #"eyJhbGciOiJFUzI1NiIsImtpZCI6Imhhcml2dS1kZXYtc2lnbmluZy1rZXktdjEiLCJ0eXAiOiJoYXJpdnUtbGljZW5zZStqd3MifQ.eyJjb250ZW50S2V5V3JhcCI6eyJhbGdvcml0aG0iOiJFQ0RILUVTK0hLREYtU0hBMjU2K0EyNTZHQ00iLCJlcGhlbWVyYWxQdWJsaWNLZXkiOiJCTVpWblVGdC0xYXZjVThVYlpGOEpLdjRHTEw3RWhZRUVwWkpoSUl3b3RKWXNxYllMY2JHYzB6d2t2LXFuOEFTOFE5d0NOT1ZLZ2pWZVg2Rl9xdWwyWGMiLCJub25jZSI6IkRBME9EeEFSRWhNVUZSWVgiLCJ0YWciOiJWckRYTHFxdHFlbVdMZ1VJcHpIVEZnIiwid3JhcHBlZENvbnRlbnRLZXkiOiJ1OXZpeGdpOV9xRmxfaWY3YUxVcEFsaUVwcTdqVllZamNnYk14bHZ1eVI4In0sImRldmljZUlkIjoiaGFyaXZ1LWRldi1kZXZpY2UtdjEiLCJkZXZpY2VLZXlJZCI6Imhhcml2dS1kZXYtZGV2aWNlLWtleS12MSIsImV4cGlyZXNBdCI6IjIwMzYtMDEtMDFUMDA6MDA6MDBaIiwiZm9ybWF0IjoiaGFyaXZ1LW9mZmxpbmUtbGljZW5zZSIsImlzc3VlZEF0IjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJsaWNlbnNlSWQiOiJoYXJpdnUtZGV2LWxpY2Vuc2UtdjEiLCJsaWNlbnNlVmVyc2lvbiI6MSwibWFuaWZlc3RTaGEyNTYiOiJmZDM2ODM2NWMyOTA1M2M5YWRhZjkxODU3ZDJiODkxY2RhNTIwMDIxNjliZDBmNmUwZDZiMDI0YmM0ODZjOTBlIiwibm90QmVmb3JlIjoiMjAyNi0wMS0wMVQwMDowMDowMFoiLCJwdWJsaWNhdGlvbklkIjoiaGFyaXZ1LXBoYXNlMi1maXh0dXJlIiwicHVibGljYXRpb25WZXJzaW9uIjoxfQ.6tfX5R3CPoW0tEfZhEvwAChJ58lWWbC9U8fY1ZdsXD-MyBampyHru6mVhBZ_BxC5YVTf3Xn-Cid5hLzUxE0mSA"#
+  let now = ISO8601DateFormatter().date(from: "2026-11-09T00:00:00Z")!
+}
+
 // Harivu protected-publication vectors (shared with Kotlin: test_vectors/harivu_protection_v1.json).
 final class HarivuProtectionTests: XCTestCase {
   private let manifest = Data(#"{"algorithm":"A256GCM","format":"harivu-protected-epub","maxPlaintextResourceSize":2097152,"packageVersion":1,"publicationId":"harivu-phase2-fixture","publicationVersion":1,"resources":[{"ciphertextSha256":"a80cb620da0e4fdb4bc92fe6502d642244c2a6d9c8c9927ca29166363f51e2fa","mediaType":"application/xhtml+xml","nonce":"AAECAwQFBgcICQoL","path":"EPUB/chapter-1.xhtml","plaintextLength":33,"plaintextSha256":"47dff6bbaad22345246b1bda8749fa5c8d2a16ed5e0063f1c56ec42716dee73e","tag":"7nBsYxQ55IbLxHEXfH8kMw"}]}"#.utf8)
@@ -658,11 +665,15 @@ final class HarivuDeviceIdentityTests: XCTestCase {
     try json.write(to: root.appendingPathComponent("device.json"), atomically: true, encoding: .utf8)
   }
 
-  func testNoDeviceFileMeansTheDevelopmentDevice() throws {
-    let identity = try HarivuDeviceIdentity.read(root: root)
-    XCTAssertEqual(identity, HarivuDeviceIdentity.development)
-    XCTAssertEqual(identity.deviceID, "harivu-dev-device-v1")
-    XCTAssertEqual(identity.deviceKeyID, "harivu-dev-device-key-v1")
+  func testNoDeviceFileFailsClosedWithoutADevelopmentFallback() {
+    XCTAssertThrowsError(try HarivuDeviceIdentity.read(root: root)) { error in
+      XCTAssertEqual(error as? HarivuProtectionError, .offlineAuthorizationUnavailable)
+    }
+  }
+
+  func testTheDevelopmentDeviceKeepsItsRecordedIdsInDebugBuilds() {
+    XCTAssertEqual(HarivuDeviceIdentity.development.deviceID, "harivu-dev-device-v1")
+    XCTAssertEqual(HarivuDeviceIdentity.development.deviceKeyID, "harivu-dev-device-key-v1")
   }
 
   func testReadsTheRegisteredDevice() throws {
@@ -802,5 +813,94 @@ final class HarivuSecureDeviceKeyTests: XCTestCase {
   func testAMalformedEphemeralKeyFailsInsteadOfAgreeing() {
     XCTAssertThrowsError(try HarivuSecureDeviceKey().sharedSecret(withEphemeralPublicKey: Data(repeating: 1, count: 65)))
     XCTAssertThrowsError(try HarivuSecureDeviceKey().sharedSecret(withEphemeralPublicKey: Data()))
+  }
+}
+
+
+// Licenses are verified with the trusted key their JWS header kid names (rotation, unknown kid, header shape).
+final class HarivuTrustedSigningKeysTests: XCTestCase {
+  // The recorded v1 license and manifest from HarivuProtectionTests (test_vectors/harivu_protection_v1.json).
+  private let vectors = HarivuProtectionVectors()
+
+  private func base64URL(_ data: Data) -> String {
+    data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+  }
+
+  /// The recorded payload re-signed with [key] under [header].
+  private func resigned(header: String, key: P256.Signing.PrivateKey) throws -> String {
+    let payload = String(vectors.license.split(separator: ".")[1])
+    let input = base64URL(Data(header.utf8)) + "." + payload
+    return input + "." + base64URL(try key.signature(for: Data(input.utf8)).rawRepresentation)
+  }
+
+  private func resolver(_ keys: HarivuTrustedSigningKeys) -> HarivuProtectionSessionResolver {
+    HarivuProtectionSessionResolver(
+      trustedKeys: keys,
+      deviceKey: HarivuSoftwareDeviceKey(privateKey: HarivuProtectionSessionResolver.developmentDeviceKey),
+      deviceID: HarivuDeviceIdentity.development.deviceID,
+      deviceKeyID: HarivuDeviceIdentity.development.deviceKeyID
+    )
+  }
+
+  private func assertInvalid(_ keys: HarivuTrustedSigningKeys, _ jws: String, _ message: String = "", line: UInt = #line) {
+    XCTAssertThrowsError(try resolver(keys).resolve(manifest: vectors.manifest, licenseJWS: jws, now: vectors.now), message, line: line) { error in
+      XCTAssertEqual(error as? HarivuProtectionError, .protectedLicenseInvalid, message, line: line)
+    }
+  }
+
+  func testTwoTrustedKeysBothOpenDuringRotation() throws {
+    let k2 = P256.Signing.PrivateKey()
+    let keys = try HarivuTrustedSigningKeys.development.adding(HarivuTrustedSigningKeys(["k2": k2.publicKey]))
+    let second = try resigned(header: #"{"alg":"ES256","kid":"k2","typ":"harivu-license+jws"}"#, key: k2)
+
+    XCTAssertNoThrow(try resolver(keys).resolve(manifest: vectors.manifest, licenseJWS: vectors.license, now: vectors.now))
+    XCTAssertNoThrow(try resolver(keys).resolve(manifest: vectors.manifest, licenseJWS: second, now: vectors.now))
+  }
+
+  func testAnUnknownKidIsAnInvalidLicense() throws {
+    let k3 = P256.Signing.PrivateKey()
+    assertInvalid(.development, try resigned(header: #"{"alg":"ES256","kid":"k3","typ":"harivu-license+jws"}"#, key: k3))
+  }
+
+  func testTheDevelopmentKeyIsNotTrustedUnlessItIsInTheSet() {
+    assertInvalid(HarivuTrustedSigningKeys([:]), vectors.license)
+  }
+
+  func testALicenseSignedByAnotherKeyThanItsKidNamesIsInvalid() throws {
+    let other = P256.Signing.PrivateKey()
+    assertInvalid(.development, try resigned(header: #"{"alg":"ES256","kid":"harivu-dev-signing-key-v1","typ":"harivu-license+jws"}"#, key: other))
+  }
+
+  func testWrongAlgTypOrHeaderFieldsAreInvalid() throws {
+    let key = P256.Signing.PrivateKey()
+    let keys = HarivuTrustedSigningKeys(["k2": key.publicKey])
+    for header in [
+      #"{"alg":"ES384","kid":"k2","typ":"harivu-license+jws"}"#,
+      #"{"alg":"none","kid":"k2","typ":"harivu-license+jws"}"#,
+      #"{"alg":"ES256","kid":"k2","typ":"JWT"}"#,
+      #"{"alg":"ES256","typ":"harivu-license+jws"}"#,
+      #"{"alg":"ES256","kid":"k2","typ":"harivu-license+jws","crit":["x"]}"#,
+      #"{"alg":"ES256","kid":2,"typ":"harivu-license+jws"}"#,
+      "not json",
+    ] {
+      assertInvalid(keys, try resigned(header: header, key: key), header)
+    }
+  }
+
+  func testParsesHostEntriesAndRejectsMalformedOnes() throws {
+    let point = base64URL(P256.Signing.PrivateKey().publicKey.x963Representation)
+    XCTAssertEqual(try HarivuTrustedSigningKeys.parse(["k1": point]).kids, ["k1"])
+    for bad: [String: Any] in [["../x": point], ["k1": "not base64!"], ["k1": base64URL(Data(count: 64))], ["k1": 7]] {
+      XCTAssertThrowsError(try HarivuTrustedSigningKeys.parse(bad), "\(bad)") { error in
+        XCTAssertEqual(error as? HarivuProtectionError, .offlineAuthorizationUnavailable)
+      }
+    }
+  }
+
+  func testDebugBuildsAddTheDevelopmentKeyAndAKidInBothSetsFails() throws {
+    XCTAssertTrue(try HarivuTrustedSigningKeys.forHostEntries([:]).kids.contains(HarivuTrustedSigningKeys.developmentSigningKeyID))
+    let point = base64URL(P256.Signing.PrivateKey().publicKey.x963Representation)
+    XCTAssertThrowsError(try HarivuTrustedSigningKeys.forHostEntries([HarivuTrustedSigningKeys.developmentSigningKeyID: point]))
   }
 }

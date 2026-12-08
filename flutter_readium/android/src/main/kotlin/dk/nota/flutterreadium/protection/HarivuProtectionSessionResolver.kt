@@ -17,21 +17,21 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 internal class HarivuProtectionSessionResolver(
-    private val signingPublicKey: ByteArray,
+    private val trustedKeys: HarivuTrustedSigningKeys,
     private val deviceKey: HarivuDeviceKeyAgreement,
     private val expectedDeviceId: String,
     private val expectedDeviceKeyId: String,
     private val nowEpochMillis: () -> Long = System::currentTimeMillis,
 ) {
-    /** The software development device, for the bundled fixture and the recorded vectors. */
+    /** A software device key, for the recorded vectors and the debug-only development fixture. */
     constructor(
-        signingPublicKey: ByteArray,
+        trustedKeys: HarivuTrustedSigningKeys,
         devicePrivateKey: ByteArray,
         expectedDeviceId: String,
         expectedDeviceKeyId: String,
         nowEpochMillis: () -> Long = System::currentTimeMillis,
     ) : this(
-        signingPublicKey,
+        trustedKeys,
         HarivuSoftwareDeviceKey(devicePrivateKey),
         expectedDeviceId,
         expectedDeviceKeyId,
@@ -43,7 +43,7 @@ internal class HarivuProtectionSessionResolver(
         manifest: ByteArray,
         licenseJws: String,
     ): HarivuProtectionSession {
-        val licensePayload = HarivuLicenseVerifier.verifySignature(licenseJws.trim(), signingPublicKey)
+        val licensePayload = HarivuLicenseVerifier.verifySignature(licenseJws.trim(), trustedKeys)
         val license = parseObject(licensePayload, HarivuProtectionErrorCode.ProtectedLicenseInvalid)
         validateLicenseEnvelope(license)
 

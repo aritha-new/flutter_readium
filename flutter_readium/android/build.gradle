@@ -51,6 +51,12 @@ android {
 
   compileSdkVersion 37
 
+  // AGP 9 runs library unit tests for testBuildType only. `-PharivuReleaseUnitTests` runs them against the
+  // release variant instead, so src/testRelease proves release builds carry no development keys.
+  if (project.hasProperty('harivuReleaseUnitTests')) {
+    testBuildType 'release'
+  }
+
   sourceSets {
     main.res.srcDirs += 'src/main/res'
     test.resources.srcDirs += '../../test_vectors'

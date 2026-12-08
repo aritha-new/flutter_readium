@@ -10,23 +10,34 @@ import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 internal object HarivuLicenseVerifier {
-    private const val PROTECTED_HEADER =
-        "{\"alg\":\"ES256\",\"kid\":\"harivu-dev-signing-key-v1\",\"typ\":\"harivu-license+jws\"}"
+    private const val ALGORITHM = "ES256"
+    private const val TYPE = "harivu-license+jws"
+    private val HEADER_FIELDS = setOf("alg", "kid", "typ")
 
+    /**
+     * Verifies [jws] with the trusted key its header `kid` names and returns the payload. The header must be
+     * exactly `{alg: ES256, kid, typ: harivu-license+jws}`; an unknown `kid` or any other header is an invalid
+     * license.
+     */
     @OptIn(ExperimentalEncodingApi::class)
     fun verifySignature(
         jws: String,
-        signingPublicKey: ByteArray,
+        trustedKeys: HarivuTrustedSigningKeys,
     ): String =
         try {
             val parts = jws.split('.')
             if (parts.size != 3) invalidLicense()
-            val header = decodeBase64Url(parts[0]).toString(StandardCharsets.UTF_8)
-            if (header != PROTECTED_HEADER) invalidLicense()
+            val header = Json.parseToJsonElement(decodeBase64Url(parts[0]).toString(StandardCharsets.UTF_8)).jsonObject
+            if (header.keys != HEADER_FIELDS) invalidLicense()
+            if (header.stringField("alg") != ALGORITHM || header.stringField("typ") != TYPE) invalidLicense()
+            val signingPublicKey = trustedKeys.publicKeyFor(header.stringField("kid")) ?: invalidLicense()
             val parameters =
                 AlgorithmParameters
                     .getInstance("EC")
@@ -52,6 +63,12 @@ internal object HarivuLicenseVerifier {
         } catch (error: IllegalArgumentException) {
             invalidLicense()
         }
+
+    private fun kotlinx.serialization.json.JsonObject.stringField(name: String): String {
+        val value = this[name] as? JsonPrimitive ?: invalidLicense()
+        if (!value.isString) invalidLicense()
+        return value.content
+    }
 
     @OptIn(ExperimentalEncodingApi::class)
     private fun decodeBase64Url(value: String): ByteArray =

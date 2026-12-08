@@ -33,7 +33,7 @@ final class HarivuContentProtection: ContentProtection {
 
   private let resolver: HarivuProtectionSessionResolver
 
-  init(licenseJWS: String, resolver: HarivuProtectionSessionResolver = HarivuProtectionSessionResolver()) {
+  init(licenseJWS: String, resolver: HarivuProtectionSessionResolver) {
     self.licenseJWS = licenseJWS
     self.resolver = resolver
   }
@@ -118,39 +118,35 @@ final class HarivuContentProtection: ContentProtection {
 }
 
 struct HarivuProtectionSessionResolver {
-  private let signingPublicKey = try! P256.Signing.PublicKey(
-    x963Representation: Data(base64URLEncoded: "BI7VfsK49edekZIye1HlZhyHyOXbAXByEwmlF_xuEEaxVIHorjs50yN3jkUcse_rVB4TJadmft2HfGj69wUAdXU")!
-  )
-  static let developmentDeviceKeyBytes = Data(hex: "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100")!
-  static let developmentDeviceKey = try! P256.KeyAgreement.PrivateKey(rawRepresentation: developmentDeviceKeyBytes)
+  private let trustedKeys: HarivuTrustedSigningKeys
   private let deviceKey: HarivuDeviceKeyAgreement
   private let deviceID: String
   private let deviceKeyID: String
 
+  /// Every argument is required: there is no development default outside debug builds.
   init(
-    deviceKey: HarivuDeviceKeyAgreement = HarivuSoftwareDeviceKey(privateKey: HarivuProtectionSessionResolver.developmentDeviceKey),
-    deviceID: String = HarivuDeviceIdentity.development.deviceID,
-    deviceKeyID: String = HarivuDeviceIdentity.development.deviceKeyID
+    trustedKeys: HarivuTrustedSigningKeys,
+    deviceKey: HarivuDeviceKeyAgreement,
+    deviceID: String,
+    deviceKeyID: String
   ) {
+    self.trustedKeys = trustedKeys
     self.deviceKey = deviceKey
     self.deviceID = deviceID
     self.deviceKeyID = deviceKeyID
   }
 
-  /// The software development device, for the bundled fixture and the recorded vectors.
-  init(
-    devicePrivateKey: P256.KeyAgreement.PrivateKey,
-    deviceID: String = HarivuDeviceIdentity.development.deviceID,
-    deviceKeyID: String = HarivuDeviceIdentity.development.deviceKeyID
-  ) {
-    self.init(deviceKey: HarivuSoftwareDeviceKey(privateKey: devicePrivateKey), deviceID: deviceID, deviceKeyID: deviceKeyID)
-  }
-
   func resolve(manifest: Data, licenseJWS: String, now: Date = Date()) throws -> HarivuProtectionSession {
     let parts = licenseJWS.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".")
+    // The header must be exactly {alg: ES256, kid, typ: harivu-license+jws}; the kid picks the trusted key.
     guard parts.count == 3,
           let header = Data(base64URLEncoded: String(parts[0])),
-          String(data: header, encoding: .utf8) == #"{"alg":"ES256","kid":"harivu-dev-signing-key-v1","typ":"harivu-license+jws"}"#,
+          let headerObject = try? Self.object(header),
+          Set(headerObject.keys) == ["alg", "kid", "typ"],
+          Self.string(headerObject, "alg") == "ES256",
+          Self.string(headerObject, "typ") == "harivu-license+jws",
+          let kid = Self.string(headerObject, "kid"),
+          let signingPublicKey = trustedKeys.publicKey(for: kid),
           let signatureData = Data(base64URLEncoded: String(parts[2])),
           let signature = try? P256.Signing.ECDSASignature(rawRepresentation: signatureData),
           signingPublicKey.isValidSignature(
@@ -289,6 +285,106 @@ struct HarivuProtectionSessionResolver {
     return String(array.dropFirst().dropLast())
   }
 }
+
+/// The license-signing public keys this build trusts, by the `kid` a license names in its JWS header.
+///
+/// Several keys can be trusted at once so the backend can rotate its signing key. Release keys come from the
+/// host app's Info.plist dictionary `HarivuTrustedLicenseKeys` (`kid` → base64url uncompressed P-256 point).
+/// Debug builds also trust the development key; release builds never do. Malformed configuration fails closed.
+struct HarivuTrustedSigningKeys {
+  static let infoPlistKey = "HarivuTrustedLicenseKeys"
+  private static let validKID = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+  private let keys: [String: P256.Signing.PublicKey]
+
+  init(_ keys: [String: P256.Signing.PublicKey]) {
+    self.keys = keys
+  }
+
+  var kids: Set<String> { Set(keys.keys) }
+
+  func publicKey(for kid: String) -> P256.Signing.PublicKey? { keys[kid] }
+
+  /// This set plus [other]; a `kid` present in both is a configuration error.
+  func adding(_ other: HarivuTrustedSigningKeys) throws -> HarivuTrustedSigningKeys {
+    guard kids.isDisjoint(with: other.kids) else { throw HarivuProtectionError.offlineAuthorizationUnavailable }
+    return HarivuTrustedSigningKeys(keys.merging(other.keys) { first, _ in first })
+  }
+
+  /// Parses `kid` → base64url key entries.
+  static func parse(_ entries: [String: Any]) throws -> HarivuTrustedSigningKeys {
+    var keys: [String: P256.Signing.PublicKey] = [:]
+    for (kid, value) in entries {
+      guard validKID.firstMatch(in: kid, range: NSRange(kid.startIndex..., in: kid)) != nil,
+            let encoded = value as? String,
+            let data = Data(base64URLEncoded: encoded),
+            data.count == 65, data.first == 0x04,
+            let key = try? P256.Signing.PublicKey(x963Representation: data) else {
+        throw HarivuProtectionError.offlineAuthorizationUnavailable
+      }
+      keys[kid] = key
+    }
+    return HarivuTrustedSigningKeys(keys)
+  }
+
+  /// [hostEntries] (the host app's `HarivuTrustedLicenseKeys`), plus the development key in debug builds only.
+  static func forHostEntries(_ hostEntries: [String: Any]) throws -> HarivuTrustedSigningKeys {
+    let host = try parse(hostEntries)
+    #if DEBUG
+      return try host.adding(development)
+    #else
+      return host
+    #endif
+  }
+
+  /// The trusted keys of the running app.
+  static func forHost(bundle: Bundle = .main) throws -> HarivuTrustedSigningKeys {
+    switch bundle.object(forInfoDictionaryKey: infoPlistKey) {
+    case nil:
+      return try forHostEntries([:])
+    case let entries as [String: Any]:
+      return try forHostEntries(entries)
+    default:
+      throw HarivuProtectionError.offlineAuthorizationUnavailable
+    }
+  }
+}
+
+#if DEBUG
+  // DEBUG BUILDS ONLY. The recorded Phase 2B development device and signing key, used by the bundled protected
+  // fixture and the recorded vectors. Their private halves are public in the test vectors.
+  extension HarivuTrustedSigningKeys {
+    static let developmentSigningKeyID = "harivu-dev-signing-key-v1"
+    static let development = HarivuTrustedSigningKeys([
+      developmentSigningKeyID: try! P256.Signing.PublicKey(
+        x963Representation: Data(base64URLEncoded: "BI7VfsK49edekZIye1HlZhyHyOXbAXByEwmlF_xuEEaxVIHorjs50yN3jkUcse_rVB4TJadmft2HfGj69wUAdXU")!
+      ),
+    ])
+  }
+
+  extension HarivuProtectionSessionResolver {
+    static let developmentDeviceKeyBytes = Data(hex: "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100")!
+    static let developmentDeviceKey = try! P256.KeyAgreement.PrivateKey(rawRepresentation: developmentDeviceKeyBytes)
+
+    /// The development device and signing key, for the bundled fixture and the recorded vectors.
+    init(
+      deviceKey: HarivuDeviceKeyAgreement = HarivuSoftwareDeviceKey(privateKey: HarivuProtectionSessionResolver.developmentDeviceKey),
+      deviceID: String = HarivuDeviceIdentity.development.deviceID,
+      deviceKeyID: String = HarivuDeviceIdentity.development.deviceKeyID
+    ) {
+      self.init(trustedKeys: .development, deviceKey: deviceKey, deviceID: deviceID, deviceKeyID: deviceKeyID)
+    }
+
+    /// A software device key with the development signing key, for the recorded vectors.
+    init(
+      devicePrivateKey: P256.KeyAgreement.PrivateKey,
+      deviceID: String = HarivuDeviceIdentity.development.deviceID,
+      deviceKeyID: String = HarivuDeviceIdentity.development.deviceKeyID
+    ) {
+      self.init(deviceKey: HarivuSoftwareDeviceKey(privateKey: devicePrivateKey), deviceID: deviceID, deviceKeyID: deviceKeyID)
+    }
+  }
+#endif
 
 private extension Data {
   init?(base64URLEncoded value: String) {

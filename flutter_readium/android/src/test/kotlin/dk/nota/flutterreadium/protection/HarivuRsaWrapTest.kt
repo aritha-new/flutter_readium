@@ -125,7 +125,7 @@ class HarivuRsaWrapTest {
 
     private fun resolver(deviceKey: HarivuDeviceKeyAgreement) =
         HarivuProtectionSessionResolver(
-            signingPublicKey = str(keys, "signingPublicKey").b64(),
+            trustedKeys = HarivuTrustedSigningKeys(mapOf("harivu-dev-signing-key-v1" to str(keys, "signingPublicKey").b64())),
             deviceKey = deviceKey,
             expectedDeviceId = str(vector, "deviceId"),
             expectedDeviceKeyId = str(vector, "deviceKeyId"),
