@@ -1646,6 +1646,25 @@ object ReadiumReader :
         epubGoToProgression(progression)
     }
 
+    /**
+     * Where each reading order item starts, as a totalProgression in 0..1, computed from
+     * the positions list. Empty when there is no publication or no positions.
+     */
+    suspend fun readingOrderProgressions(): List<Double> {
+        val pub = currentPublication ?: return emptyList()
+        val counts = withIOContext { pub.positionsByReadingOrder() }.map { it.size }
+        return readingOrderStarts(counts)
+    }
+
+    /**
+     * How many positions each reading order item has, in reading order. Empty when there is
+     * no publication.
+     */
+    suspend fun readingOrderPositionCounts(): List<Int> {
+        val pub = currentPublication ?: return emptyList()
+        return withIOContext { pub.positionsByReadingOrder() }.map { it.size }
+    }
+
     suspend fun searchInPublication(query: String): Try<List<LocatorCollection>, Error> {
         val pub =
             currentPublication ?: return failure(
@@ -1841,7 +1860,12 @@ object ReadiumReader :
         preventMOColumnBreaksActive = newPreventBreaks
 
         navigator.updatePreferences(preferences)
+        // A font or spacing change re-paginates without a page callback.
+        currentReaderWidget?.reemitCurrentPageAfterRelayout()
     }
+
+    /** The visual navigator's current place, or null when no reader is open. */
+    fun currentVisualLocator(): Locator? = visualNavigator?.currentLocator?.value
 
     /**
      * Navigate backward in the EPUB navigator.

@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Color
 import android.util.AttributeSet
 import android.view.View
+import android.graphics.Rect
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.generateViewId
 import androidx.fragment.app.FragmentActivity
@@ -24,12 +26,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import org.json.JSONTokener
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
@@ -41,6 +46,10 @@ internal const val VIEW_TYPE_CHANNEL_NAME = "dk.nota.flutter_readium/ReadiumRead
 // How long locator enrichment (JS page-info + ToC lookup) may take before the raw locator
 // is emitted instead. Mirrors `locatorEnrichmentTimeoutSeconds` on iOS.
 private const val LOCATOR_ENRICHMENT_TIMEOUT_MS = 5000L
+
+// When to re-send the place after a re-layout. The navigator re-paginates asynchronously, so
+// a short first try catches most changes and a later one catches slow re-layouts.
+private val RELAYOUT_REEMIT_DELAYS_MS = listOf(400L, 1200L)
 
 @ExperimentalCoroutinesApi
 @OptIn(ExperimentalReadiumApi::class)
@@ -172,6 +181,11 @@ class ReadiumReaderWidget(
         layout.id = generateViewId()
         layout.setBackgroundColor(Color.TRANSPARENT)
         layout.setPadding(0, 0, 0, 0)
+        // A size change (rotation, split screen) re-paginates without a page callback.
+        layout.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val resized = (right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)
+            if (resized && oldRight - oldLeft > 0) reemitCurrentPageAfterRelayout()
+        }
 
         ReadiumReader.currentReaderWidget = this
 
@@ -242,7 +256,9 @@ class ReadiumReaderWidget(
         totalPages: Int,
         locator: Locator,
     ) {
-        val currentKey = "${locator.href}@${locator.progression}"
+        // Includes the page values so a re-layout that only changes the page count
+        // (font size, rotation) on the same spot is still emitted.
+        val currentKey = "${locator.href}@${locator.progression}@$pageIndex/$totalPages"
         PluginLog.d(
             TAG,
             "::onPageChanged $pageIndex/$totalPages ${locator.href} ${locator.progression} ${locator.locations}",
@@ -327,9 +343,34 @@ class ReadiumReaderWidget(
         }
     }
 
+    private var reemitJob: Job? = null
+
+    /**
+     * Sends the current place again, with page values from the page-info script, once the
+     * navigator has re-paginated. Readium reports no page change when only the layout changes
+     * (font size, rotation), so the page count would otherwise stay stale until the next turn.
+     */
+    internal fun reemitCurrentPageAfterRelayout() {
+        if (ReadiumReader.isPdf || ReadiumReader.isComic) return
+        reemitJob?.cancel()
+        reemitJob =
+            launch {
+                for (wait in RELAYOUT_REEMIT_DELAYS_MS) {
+                    delay(wait)
+                    val locator = ReadiumReader.currentVisualLocator() ?: return@launch
+                    PluginLog.d(TAG, "::reemitCurrentPageAfterRelayout ${locator.href}")
+                    emitOnPageChanged(null, null, locator)
+                }
+            }
+    }
+
+    /**
+     * [pageIndex] and [totalPages] come from Readium's page callback; null when re-sending after
+     * a re-layout, in which case the page-info script's values are used.
+     */
     private suspend fun emitOnPageChanged(
-        pageIndex: Int,
-        totalPages: Int,
+        pageIndex: Int?,
+        totalPages: Int?,
         locator: Locator,
     ) {
         try {
@@ -369,7 +410,11 @@ class ReadiumReaderWidget(
                                 PluginLog.d(TAG, "::emitOnPageChanged - pageInformation error: $e")
                             }
 
-                            emittingLocator = emittingLocator.addPageNumber(pageIndex, totalPages)
+                            // Readium Kotlin's pageIndex counts from 0; currentPage counts from 1,
+                            // as the page-info script and iOS report it.
+                            if (pageIndex != null && totalPages != null) {
+                                emittingLocator = emittingLocator.addPageNumber(pageIndex + 1, totalPages)
+                            }
                             emittingLocator = ReadiumReader.epubEnrichLocatorWithTocHref(emittingLocator)
                         }
                     }
@@ -388,10 +433,54 @@ class ReadiumReaderWidget(
 
             channel.onPageChanged(emittingLocator)
             ReadiumReader.emitTextLocatorUpdate(emittingLocator)
+            reportPageDrawn()
             PluginLog.d(TAG, "::emitOnPageChanged: emitted $emittingLocator")
         } catch (e: Exception) {
             PluginLog.e(TAG, "::emitOnPageChanged: failed! $e")
         }
+    }
+
+    private var pageDrawnRequest = 0L
+
+    /**
+     * Sends onPageDrawn once the on-screen WebView's current content is ready to be drawn.
+     * Readium reports a page change when the page is laid out, but on slower devices the
+     * WebView draws it noticeably later, so Flutter would otherwise uncover a blank page.
+     * A newer page change supersedes an earlier request; with no WebView on screen (PDF,
+     * comics, or an unexpected view tree) it is sent straight away.
+     */
+    private fun reportPageDrawn() {
+        val request = ++pageDrawnRequest
+        val webViews = onScreenWebViews(layout)
+        if (webViews.isEmpty()) {
+            channel.onPageDrawn()
+            return
+        }
+        var pending = webViews.size
+        for (webView in webViews) {
+            webView.postVisualStateCallback(
+                request,
+                object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        if (requestId != pageDrawnRequest) return
+                        pending--
+                        if (pending == 0) {
+                            PluginLog.d(TAG, "::reportPageDrawn $requestId")
+                            channel.onPageDrawn()
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    private fun onScreenWebViews(view: View): List<WebView> {
+        if (!view.isShown) return emptyList()
+        if (view is WebView) {
+            return if (view.getGlobalVisibleRect(Rect())) listOf(view) else emptyList()
+        }
+        if (view !is ViewGroup) return emptyList()
+        return (0 until view.childCount).flatMap { onScreenWebViews(view.getChildAt(it)) }
     }
 
     private fun emitOnExternalLinkActivated(url: AbsoluteUrl) {
@@ -526,6 +615,15 @@ class ReadiumReaderWidget(
                 result.success(null)
             }
 
+            "hideSelection" -> {
+                result.success(hideSelection())
+            }
+
+            "restoreSelection" -> {
+                val saved = call.arguments as? String
+                result.success(saved != null && restoreSelection(saved))
+            }
+
             "notifyUserNavigation" -> {
                 // User swiped or edge-tapped the reader (detected by the Flutter Listener
                 // above the platform view). Enter narration manual mode if narration is
@@ -544,6 +642,34 @@ class ReadiumReaderWidget(
                 result.notImplemented()
             }
         }
+    }
+
+    /**
+     * Hides the text selection and its handles. Android draws the handles in their own
+     * windows above everything, so Flutter widgets (e.g. a dialog) can't cover them.
+     * Returns where the selection was, for [restoreSelection], or null when nothing was
+     * selected. It is kept by the caller because Readium may reload the page meanwhile
+     * (e.g. while the app is in the background), which clears anything kept in the page.
+     */
+    private suspend fun hideSelection(): String? {
+        val raw = ReadiumReader.epubEvaluateJavascript(HIDE_SELECTION_JS) ?: return null
+        val saved = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
+        return saved?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Selects again the text [hideSelection] described. Retries for a while because the
+     * page may still be reloading when the app returns to the foreground. Android shows
+     * handles only for selections made by touch, so the text comes back selected without
+     * them. False when it couldn't be selected.
+     */
+    private suspend fun restoreSelection(saved: String): Boolean {
+        val script = "($RESTORE_SELECTION_JS)(${JSONObject.quote(saved)})"
+        repeat(RESTORE_SELECTION_ATTEMPTS) { attempt ->
+            if (ReadiumReader.epubEvaluateJavascript(script) == "true") return true
+            if (attempt < RESTORE_SELECTION_ATTEMPTS - 1) delay(RESTORE_SELECTION_RETRY_MS)
+        }
+        return false
     }
 
     /**
@@ -576,6 +702,31 @@ class ReadiumReaderWidget(
     }
 
     companion object {
+        /**
+         * Clears the selection and returns it as JSON: the child-index paths from
+         * `document.documentElement` to its start and end nodes, with their offsets. An
+         * empty string when nothing is selected.
+         */
+        private const val HIDE_SELECTION_JS =
+            "(function(){var s=window.getSelection();if(!s||s.rangeCount===0)return '';" +
+                "var r=s.getRangeAt(0);function p(n){var a=[];" +
+                "while(n&&n!==document.documentElement){var i=0,c=n;" +
+                "while((c=c.previousSibling))i++;a.unshift(i);n=n.parentNode;}return a;}" +
+                "var t=JSON.stringify({sc:p(r.startContainer),so:r.startOffset," +
+                "ec:p(r.endContainer),eo:r.endOffset});s.removeAllRanges();return t;})()"
+
+        /** A function of the JSON [HIDE_SELECTION_JS] returned that selects that text again. */
+        private const val RESTORE_SELECTION_JS =
+            "function(t){try{var d=JSON.parse(t);function n(a){var x=document.documentElement;" +
+                "for(var i=0;i<a.length&&x;i++)x=x.childNodes[a[i]];return x;}" +
+                "var sc=n(d.sc),ec=n(d.ec);if(!sc||!ec)return false;" +
+                "var r=document.createRange();r.setStart(sc,d.so);r.setEnd(ec,d.eo);" +
+                "var s=window.getSelection();s.removeAllRanges();s.addRange(r);return true;" +
+                "}catch(e){return false;}}"
+
+        private const val RESTORE_SELECTION_ATTEMPTS = 10
+        private const val RESTORE_SELECTION_RETRY_MS = 300L
+
         const val NAVIGATOR_FRAGMENT_TAG = "NAVIGATOR_READER_FRAGMENT"
     }
 }

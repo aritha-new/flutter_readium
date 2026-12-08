@@ -163,8 +163,10 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
     config.disablePageTurnsWhileScrolling = disablePageTurnsWhileScrolling
     config.debugState = false
 
-    // NOTE: Use experimentalPositioning. It places highlights on z-index -1 behind text, instead of on top.
-    var decorationTemplates = HTMLDecorationTemplate.defaultTemplates(alpha: 1.0, experimentalPositioning: true)
+    // Highlights are a see-through tint drawn over the text. Placed behind the text
+    // (experimentalPositioning), a book whose body has its own background hides them,
+    // and an opaque tint leaves light text on a dark theme unreadable.
+    var decorationTemplates = HTMLDecorationTemplate.defaultTemplates(alpha: 0.4, experimentalPositioning: false)
     decorationTemplates[Decoration.Style.Id("spotlight")] = EPUBReaderView.spotlightDecorationTemplate()
     config.decorationTemplates = decorationTemplates
 
@@ -491,6 +493,7 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
           // trace anywhere: no event on the stream and nothing in the logs.
           Log.reader.error("Failed to serialize locator for text-locator stream: \(error)")
         }
+        self.channel.onPageDrawn()
       }
     }
   }

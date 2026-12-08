@@ -275,6 +275,13 @@ class MethodChannelFlutterReadium extends FlutterReadiumPlatform {
       await currentReaderWidget?.applyDecorations(id, decorations);
 
   @override
+  Future<String?> hideSelection() async => await currentReaderWidget?.hideSelection();
+
+  @override
+  Future<bool> restoreSelection(String saved) async =>
+      await currentReaderWidget?.restoreSelection(saved) ?? false;
+
+  @override
   Future<void> ttsEnable(TTSPreferences? preferences) async =>
       await methodChannel.invokeMethod('ttsEnable', preferences?.toJson());
 
@@ -350,6 +357,18 @@ class MethodChannelFlutterReadium extends FlutterReadiumPlatform {
       );
     }
     return result;
+  }
+
+  @override
+  Future<List<double>> readingOrderProgressions() async {
+    final result = await methodChannel.invokeMethod<List<dynamic>>('readingOrderProgressions');
+    return (result ?? const []).map((value) => (value as num).toDouble()).toList(growable: false);
+  }
+
+  @override
+  Future<List<int>> readingOrderPositionCounts() async {
+    final result = await methodChannel.invokeMethod<List<dynamic>>('readingOrderPositionCounts');
+    return (result ?? const []).map((value) => (value as num).toInt()).toList(growable: false);
   }
 
   @override
