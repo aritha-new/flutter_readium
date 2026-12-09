@@ -189,6 +189,33 @@ target 'Runner' do
 end
 ```
 
+### Harivu protected publications: trusted license keys
+
+Protected (Harivu) publications open only when their license is signed by a key the host app trusts. The license's JWS header must have `alg` `ES256`, `typ` `harivu-license+jws`, and a `kid` that is in the trusted set; otherwise opening fails with `ProtectedLicenseInvalid`. List several keys to rotate the signing key. Debug builds also trust the development key; release builds never do, and contain no development device key or fixture code.
+
+Android: override the string-array `harivu_trusted_license_keys` in the app, one `kid=<base64url uncompressed P-256 public key>` entry per key:
+
+```xml
+<!-- android/app/src/main/res/values/harivu_trusted_license_keys.xml -->
+<resources>
+    <string-array name="harivu_trusted_license_keys">
+        <item>prod-2026-01=BASE64URL_X963_PUBLIC_KEY</item>
+    </string-array>
+</resources>
+```
+
+iOS: add a `HarivuTrustedLicenseKeys` dictionary to the app's `Info.plist`, `kid` → base64url uncompressed P-256 public key:
+
+```xml
+<key>HarivuTrustedLicenseKeys</key>
+<dict>
+    <key>prod-2026-01</key>
+    <string>BASE64URL_X963_PUBLIC_KEY</string>
+</dict>
+```
+
+With no keys, a release build opens no protected publication.
+
 ### Web
 
 1. Copy the plugin's JavaScript bundle into your web app:
